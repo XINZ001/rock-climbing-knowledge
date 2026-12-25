@@ -30,10 +30,10 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-acti
 .msg{position:absolute;inset:0;display:grid;place-items:center;padding:20px;text-align:center;color:#2f332f}
 .msg[hidden]{display:none}
 .num{position:absolute;left:10px;top:10px;padding:3px 11px;border-radius:99px;background:var(--color-stone-card,#fff);font-size:14px;font-variant-numeric:tabular-nums}
-.num::before{content:"";display:inline-block;width:9px;height:9px;border-radius:9px;margin-right:7px;background:#ff3d6e}.num.ok::before{background:#18a058}.num[hidden]{display:none}
+.num::before{content:"";display:inline-block;width:9px;height:9px;border-radius:9px;margin-right:7px;background:#ff3d6e}.num.ok::before{background:#18a058}.num.plain::before{display:none}.num[hidden]{display:none}
 .views{position:absolute;left:8px;right:8px;bottom:8px;display:flex;justify-content:center;gap:2px}
 .views button{background:color-mix(in srgb,var(--color-stone-card,#fff) 88%,transparent);border-radius:0;padding:0 12px}.views button:first-child{border-radius:9px 0 0 9px}.views button:last-child{border-radius:0 9px 9px 0}
-.ph{display:flex;gap:4px;padding:8px 8px 0}.ph button{flex:1;position:relative;overflow:hidden;padding:0 2px;font-size:14px;background:var(--color-stone-sidebar,#efe8dc)}
+.ph{display:flex;gap:4px;padding:8px 8px 0}.ph button{flex:1;position:relative;overflow:hidden;padding:4px 2px 6px;font-size:14px;line-height:1.25;white-space:normal;text-wrap:balance;background:var(--color-stone-sidebar,#efe8dc)}
 .ph i{position:absolute;left:0;bottom:0;height:4px;width:0;background:var(--color-amber,#c45b52)}
 input{display:block;width:calc(100% - 16px);height:32px;margin:0 8px;accent-color:var(--color-forest,#4a7c59)}
 .txt{padding:4px 14px 6px;min-height:7.6em}.txt p{margin:0 0 6px}.cue{font-size:16px}.err{font-size:14px;color:var(--color-text-secondary,#70736d)}
@@ -122,7 +122,7 @@ class ClimbMove extends HTMLElement {
     if (this.now !== i) { this.now = i; this.q('.cue').textContent = p.cue; this.q('.err').textContent = '常见错误：' + p.err; this.shadowRoot.querySelectorAll('.ph button').forEach((b, j) => b.setAttribute('aria-current', j === i)); }
     this.shadowRoot.querySelectorAll('.ph i').forEach((e, j) => { e.style.width = (j < i ? 100 : j > i ? 0 : (this.t - p.t0) / (this.end(i) - p.t0) * 100) + '%'; });
     const s = this.q('input'); if (this.on || this.shadowRoot.activeElement !== s) s.value = this.t / m.T * 1000;
-    const n = this.q('.num'); n.hidden = !this.mark; n.classList.toggle('ok', J.gauge.ok); const x = J.gauge.txt; if (!x) n.hidden = true; if (n.textContent !== x) n.textContent = x;
+    const n = this.q('.num'); n.hidden = !this.mark; n.classList.toggle('ok', !!J.gauge.ok); n.classList.toggle('plain', J.gauge.ok === undefined); /* 没有达标判断的读数（手部）不显示圆点 */ const x = J.gauge.txt; if (!x) n.hidden = true; if (n.textContent !== x) n.textContent = x;
   }
 }
 customElements.define('climb-move', ClimbMove);
