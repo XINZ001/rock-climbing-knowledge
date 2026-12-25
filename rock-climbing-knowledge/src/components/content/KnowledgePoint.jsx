@@ -7,6 +7,7 @@ import { getArticlesForKp } from '../../utils/articleKpMap'
 import articleRegistry from '../../data/article-registry.json'
 import { Icon } from '../../utils/icons'
 import ImageLightbox from '../ui/ImageLightbox'
+import Move3D, { hasMove3D } from './Move3D'
 
 function getEmbedInfo(url = '') {
   const ytMatch = url.match(
@@ -139,10 +140,17 @@ export default function KnowledgePoint({ point, videos, illustrations }) {
         </div>
       )}
 
-      {/* 正文 */}
+      {/* 正文；有 3D 动作的知识点，宽屏时 3D 固定在正文右边，窄屏时在正文上面 */}
       {content && (
-        <div className="markdown-content text-sm leading-relaxed text-text-primary/90">
-          <Markdown>{content}</Markdown>
+        <div className={hasMove3D(point.id) ? 'xl:grid xl:grid-cols-[minmax(0,1fr)_400px] xl:gap-8 xl:items-start' : undefined}>
+          {hasMove3D(point.id) && (
+            <div className="mb-5 max-w-[480px] xl:mb-0 xl:col-start-2 xl:row-start-1 xl:sticky xl:top-20">
+              <Move3D kp={point.id} />
+            </div>
+          )}
+          <div className="markdown-content text-sm leading-relaxed text-text-primary/90 xl:col-start-1 xl:row-start-1">
+            <Markdown>{content}</Markdown>
+          </div>
         </div>
       )}
 
