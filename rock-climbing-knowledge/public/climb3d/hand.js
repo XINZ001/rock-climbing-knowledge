@@ -1,12 +1,16 @@
 /* 攀岩 3D 组件：放大的右手，用来讲抓握。所有长度是真实尺寸的 8 倍（1 = 12.5 厘米）。
    手的坐标：U 手腕→手指，N 掌心朝外的方向，X 食指→小指。弯曲 = 从 U 往 N 转。
-   姿势 {at 中指指腹放在哪, r [U 往墙倾, 左右转, 平面内转], f 四根手指各 [掌指, 近节, 远节] 弯曲度, ab 张开, th 拇指 {tip 指尖位置, m 掌骨方向, pole 关节拱起方向}, arm 前臂方向}
+   姿势 {at 中指指腹放在哪, r [U 往墙倾, 左右转, 平面内转], f 四根手指各 [掌指, 近节, 远节] 弯曲度, ab 张开, th 拇指（见 thumb 和 fitThumb）, arm 前臂方向}
    其余手指的掌指关节自动微调，让指腹刚好贴到岩点表面。 */
 (() => {
 const K = 8, RAD = Math.PI / 180;
 /* 掌指关节位置、三节长度、半径：食中无名小 */
 const FN = [{ x: -.028, y: .09, l: [.043, .026, .021], r: [.0088, .0079, .0072] }, { x: -.0085, y: .093, l: [.047, .03, .022], r: [.009, .0082, .0075] }, { x: .011, y: .088, l: [.044, .028, .0215], r: [.0086, .0078, .0071] }, { x: .029, y: .079, l: [.035, .021, .019], r: [.0076, .0068, .0062] }].map(f => ({ x: f.x * K, y: f.y * K, l: f.l.map(v => v * K), r: f.r.map(v => v * K) }));
-const TH = { x: -.024 * K, y: .022 * K, n: .01 * K, l: [.044 * K, .034 * K, .029 * K], r: [.0125 * K, .0105 * K, .0092 * K] };
+const TH = { x: -.024 * K, y: .022 * K, n: .01 * K, l: [.0375 * K, .0315 * K, .0215 * K], r: [.0122 * K, .0102 * K, .0092 * K] };
+/* 关节活动范围（度）。拇指骨长按 MyoHand（OpenSim 人手绑定）35.9 / 31.1 / 23.7 毫米，放大到和这只手的四指同一比例，末节另有指尖圆头。
+   拇指：掌骨外张约 60、往掌心前抬约 60（测角标准 60–70），掌骨自身旋转总共约 17（Cooney 1981），掌指关节弯 50–60，指间关节弯 80–90、反翘 5–20。
+   四指：掌指弯 90，近节指间弯 100–115，远节指间弯 80–90；全捏握时末节会被压得反翘。 */
+const LIM = { th: [[0, 62], [-5, 60], [-15, 15], [-10, 55], [-15, 80]], f: [[-20, 90], [0, 110], [-30, 80]] };
 
 /* 岩点形状：表面距离 sd(p)，负 = 在里面 */
 function poly(P, a, b) { let d = 1e9, s = 1; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const ex = P[j][0] - P[i][0], ey = P[j][1] - P[i][1], wx = a - P[i][0], wy = b - P[i][1], t = Math.max(0, Math.min(1, (wx * ex + wy * ey) / (ex * ex + ey * ey))), bx = wx - ex * t, by = wy - ey * t; d = Math.min(d, bx * bx + by * by); const c1 = b >= P[i][1], c2 = b < P[j][1], c3 = ex * wy > ey * wx; if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) s = -s; } return s * Math.sqrt(d); }
@@ -31,6 +35,48 @@ function makeRig(V) {
     for (let j = 0; j < 3; j++) { th += a[j]; const d = V.add(V.mul(U, Math.cos(th * RAD)), V.mul(F.N, Math.sin(th * RAD))); D.push(d); P.push(V.mad(P[j], d, f.l[j])); }
     return { P, D, pad: V.mad(P[2], D[2], f.l[2] * .62) };
   }
+  /* 拇指：角度 [掌骨往外张, 掌骨往掌心前面抬, 额外旋转, 掌指关节弯, 指间关节弯]，全部以度计。
+     掌骨是鞍状关节：往掌心前面抬，指腹就跟着转向四指。这个联动（tw）由 MyoHand 的两根掌骨转轴拟合得到，不能随意转。
+     两个弯曲关节在同一个平面里，指腹永远朝弯曲的方向，指甲在背面，所以不会折出人做不到的样子。 */
+  const TL = LIM.th;
+  function thumb(F, W, a) {
+    const [o, p, , b, c] = a.map(x => x * RAD), w = (-16 - .23 * a[0] + 1.37 * a[1] + a[2]) * RAD, M = V.norm(V.add(V.mul(F.X, -Math.sin(o) * Math.cos(p)), V.add(V.mul(F.U, Math.cos(o) * Math.cos(p)), V.mul(F.N, Math.sin(p)))));
+    const e1 = V.norm(V.sub(F.X, V.mul(M, V.dot(F.X, M)))), e2 = V.cross(e1, M), f = V.add(V.mul(e1, Math.cos(w)), V.mul(e2, Math.sin(w)));
+    const P = [at(F, W, TH.x, TH.y, TH.n)], D = [], pads = []; [0, b, b + c].forEach((k, j) => { D.push(V.add(V.mul(M, Math.cos(k)), V.mul(f, Math.sin(k)))); pads.push(V.sub(V.mul(f, Math.cos(k)), V.mul(M, Math.sin(k)))); P.push(V.mad(P[j], D[j], TH.l[j])); });
+    return { P, D, face: pads[2], pad: V.mad(P[2], D[2], TH.l[2] * .55) };
+  }
+  const grad = (S, p) => { const e = .004, d = sdf(S, p); return V.norm([0, 1, 2].map(j => { const a = p.slice(); a[j] += e; return (sdf(S, a) - d) / e; })); };
+  const segD = (p, a, b) => { const d = V.sub(b, a), t = Math.max(0, Math.min(1, V.dot(V.sub(p, a), d) / V.dot(d, d))); return V.len(V.sub(p, V.mad(a, d, t))); };
+  /* 拇指离掌心、其他手指还有多远（负 = 穿进去） */
+  function clear(S, F, W, fing, h) {
+    let own = 9, rock = 9; for (let j = 0; j < 3; j++) for (const u of j ? [.3, .6, .95] : [.6, .95]) {
+      const p = V.mad(h.P[j], h.D[j], TH.l[j] * u), rr = j === 2 ? TH.r[2] : TH.r[j]; rock = Math.min(rock, sdf(S, p) - rr);
+      if (!j) continue; for (let i = 0; i < 4; i++) for (let k = 0; k < 3; k++) own = Math.min(own, segD(p, fing[i].P[k], fing[i].P[k + 1]) - rr - FN[i].r[k]);
+      const v = V.sub(p, W), x = V.dot(v, F.X), y = V.dot(v, F.U), n = V.dot(v, F.N), hw = .2 + .15 * Math.min(1, Math.max(0, y / .5)), q = [Math.abs(x) - hw + .1, Math.abs(y - .36) - .3, Math.abs(n) - .03]; own = Math.min(own, Math.hypot(...q.map(k => Math.max(k, 0))) + Math.min(Math.max(...q), 0) - .1 - rr);
+    }
+    return { own, rock };
+  }
+  /* 求拇指角度。th.a 起始角度（也是自然姿势）；另外可选其一：
+     on [x,y,z] 指腹贴住岩点表面、尽量靠近这一点；over i 从侧面压在第 i 根手指最前面一节上；wrap [i, j] 横着包住第 i 根手指第 j 节 */
+  function fitThumb(S, F, W, fing, th) {
+    const a0 = th.a, R = TH.r[2] * .98; let goal = null;
+    if (th.over !== undefined || th.wrap) { const [i, j] = th.wrap || [th.over, 2], f = fing[i], top = V.norm(V.cross(F.X, f.D[j])), up = th.wrap ? top : V.norm(V.sub(top, V.mul(F.X, .9))); goal = { p: V.mad(V.mad(f.P[j], f.D[j], FN[i].l[j] * .5), up, FN[i].r[j] + R), n: up }; }
+    if (th.rel) goal = { p: at(F, W, ...th.rel), n: V.mul(F.N, 1) };
+    const cost = a => {
+      const h = thumb(F, W, a), g = clear(S, F, W, fing, h); let c = 0;
+      a.forEach((x, k) => { c += ((x - a0[k]) / (goal || th.on ? [30, 30, 12, 28, 30] : [14, 14, 12, 20, 20])[k]) ** 2; });
+      c += (Math.min(0, g.rock + .006) / .008) ** 2 + (Math.min(0, g.own + .012) / .01) ** 2;
+      if (th.on) { const n = grad(S, h.pad); c += ((sdf(S, h.pad) - R) / .008) ** 2 + (V.len(V.sub(h.pad, th.on)) / .12) ** 2 + ((1 + V.dot(n, h.face)) / .06) ** 2; }
+      else if (goal) c += (V.len(V.sub(h.pad, goal.p)) / .03) ** 2 + ((1 + V.dot(goal.n, h.face)) / .15) ** 2;
+      return c;
+    };
+    let best = null, bc = 1e9; for (const o of [[0, 0, 0, 0, 0], [15, 0, 0, 0, 0], [-15, 15, 0, 0, 0], [0, 25, 0, 0, 0], [20, 20, 0, 10, 10], [0, 15, 0, 15, 15], [0, -15, 0, -15, -10]]) {
+      let a = a0.map((x, k) => Math.max(TL[k][0], Math.min(TL[k][1], x + o[k]))), c = cost(a);
+      for (let st = 14; st > .15; st *= .6) for (let n = 0; n < 25; n++) { let ok = false; for (const d of [[1, 0, 0, 0, 0], [0, 1, 0, 0, 0], [0, 0, 1, 0, 0], [0, 0, 0, 1, 0], [0, 0, 0, 0, 1], [1, 0, 0, 1, 0], [1, 0, 0, -1, 0], [0, 1, 0, 1, 0], [0, 1, 0, -1, 0], [0, 0, 0, 1, -1], [0, 1, 1, 0, 0], [0, 1, -1, 0, 0]]) for (const z of [st, -st]) { const b = a.map((x, k) => Math.max(TL[k][0], Math.min(TL[k][1], x + d[k] * z))), e = cost(b); if (e < c - 1e-6) { a = b; c = e; ok = true; } } if (!ok) break; }
+      if (c < bc) { bc = c; best = a; }
+    }
+    return best;
+  }
   /* 求一个姿势：先由中指指腹定手腕，再让其余手指贴上去 */
   function solve(S, q) {
     const F = frame(q.r), A = (Array.isArray(q.f[0]) ? q.f : [0, 1, 2, 3].map(() => q.f)).map(a => a.slice()), ab = q.ab || [-3, 0, 3, 7], lead = q.lead === undefined ? 1 : q.lead;
@@ -38,28 +84,28 @@ function makeRig(V) {
     /* 每根手指在写好的角度附近找最合适的弯度：指腹贴住表面，各节不穿进岩点 */
     const fit = (i, w) => {
       const f = FN[i], a0 = A[i].slice(), cost = a => { const h = finger(F, w ? w(a) : W, i, a, ab[i]), g = w ? 0 : sdf(S, h.pad) - f.r[2]; let c = (g / .012) ** 2 + (q.lvl && !w ? ((h.pad[1] - q.at[1]) / .015) ** 2 + (h.D[2][1] > .45 ? 9 : 0) : 0); for (let j = 0; j < 3; j++) for (const u of [.3, .65, 1]) { const e = Math.min(0, sdf(S, V.mad(h.P[j], h.D[j], f.l[j] * u * (j === 2 ? .85 : 1))) - f.r[j] + .008); c += (e / .012) ** 2; } return c + ((a[0] - a0[0]) / 22) ** 2 + ((a[1] - a0[1]) / 14) ** 2 + ((a[2] - a0[2]) / 14) ** 2; };
-      let a = a0.slice(), c = cost(a); for (let st = 16; st > .4; st *= .6) for (let n = 0; n < 12; n++) { let ok = false; for (const d of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, -1, 0], [1, 1, 0], [0, 1, -1], [1, 0, -1]]) for (const s of [st, -st]) { const b = a.map((x, k) => x + d[k] * s); if (b[2] < -40) continue; const e = cost(b); if (e < c - 1e-6) { a = b; c = e; ok = true; } } if (!ok) break; }
+      let a = a0.slice(), c = cost(a); for (let st = 16; st > .4; st *= .6) for (let n = 0; n < 12; n++) { let ok = false; for (const d of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, -1, 0], [1, 1, 0], [0, 1, -1], [1, 0, -1]]) for (const s of [st, -st]) { const b = a.map((x, k) => x + d[k] * s); if (b.some((x, k) => x < LIM.f[k][0] || x > LIM.f[k][1])) continue; const e = cost(b); if (e < c - 1e-6) { a = b; c = e; ok = true; } } if (!ok) break; }
       A[i] = a;
     };
     if (!q.W && !(q.free && q.free.includes(lead))) { fit(lead, wrist); W = wrist(A[lead]); }
     for (let i = 0; i < 4; i++) if (!(q.free && q.free.includes(i)) && (i !== lead || q.W)) fit(i);
-    let tip = null; if (q.th) { const t0 = q.th.tip; if (q.th.over !== undefined) { const i = q.th.over, f = finger(F, W, i, A[i], ab[i]), up = V.norm(V.cross(V.add(f.D[1], f.D[2]), F.X)); tip = V.mad(V.mad(f.P[2], f.D[2], .02), up, FN[i].r[2] + TH.r[2] * .8); } else tip = q.th.rel ? at(F, W, ...t0) : t0.slice(); if (!q.th.off && q.th.over === undefined) for (let k = 0; k < 20; k++) { const d = sdf(S, tip) - TH.r[2] * .95, e = .004, g = V.norm([0, 1, 2].map(j => { const a = tip.slice(); a[j] += e; return (sdf(S, a) - d - TH.r[2] * .95) / e; })); tip = V.mad(tip, g, -d * .7); } const v = V.sub(tip, W); tip = [V.dot(v, F.X), V.dot(v, F.U), V.dot(v, F.N)]; }
-    return { W, r: q.r, A, ab, tip, m: q.th.m || [-.62, .72, .32], pole: q.th.pole || [-1, .2, -.3], arm: q.arm || [0, -1, .12] };
+    const fing = A.map((a, i) => finger(F, W, i, a, ab[i]));
+    return { W, r: q.r, A, ab, th: fitThumb(S, F, W, fing, q.th), arm: q.arm || [0, -1, .12] };
   }
   const mix = (a, b, u) => typeof a === 'number' ? a + (b - a) * u : a.map((x, i) => mix(x, b[i], u));
   function pose(m, t) {
     const L = m.keys; let i = 0; while (i < L.length - 2 && L[i + 1][0] <= t) i++; const [t0, a] = L[i], [t1, b] = L[Math.min(i + 1, L.length - 1)]; let u = Math.max(0, Math.min(1, (t - t0) / ((t1 - t0) || 1))); u = u * u * (3 - 2 * u);
-    const q = {}; for (const k of ['W', 'r', 'A', 'ab', 'tip', 'm', 'pole', 'arm']) q[k] = mix(a[k], b[k], u);
-    const F = frame(q.r), fing = q.A.map((x, j) => finger(F, q.W, j, x, q.ab[j])), T0 = at(F, q.W, TH.x, TH.y, TH.n), M = V.norm([0, 1, 2].map(j => F.X[j] * q.m[0] + F.U[j] * q.m[1] + F.N[j] * q.m[2])), T1 = V.mad(T0, M, TH.l[0]), T3 = at(F, q.W, ...q.tip), pw = [0, 1, 2].map(j => F.X[j] * q.pole[0] + F.U[j] * q.pole[1] + F.N[j] * q.pole[2]);
-    return { ...q, F, fing, th: [T0, T1, T3], pw, arm: V.norm(q.arm) };
+    const q = {}; for (const k of ['W', 'r', 'A', 'ab', 'th', 'arm']) q[k] = mix(a[k], b[k], u);
+    const F = frame(q.r), fing = q.A.map((x, j) => finger(F, q.W, j, x, q.ab[j]));
+    return { ...q, F, fing, ta: q.th, th: thumb(F, q.W, q.th), arm: V.norm(q.arm) };
   }
-  return { frame, at, finger, solve, pose };
+  return { frame, at, finger, thumb, clear, solve, pose };
 }
 
 /* 把写好的关键帧算成可以插值的姿势；同一个动作只算一次 */
 function prepare(m, V) {
   if (m.keys) return m; m.shape.noWall = m.noWall; const R = makeRig(V), got = {}; for (const k in m.poses) got[k] = R.solve(m.shape, m.poses[k]);
-  m.keys = m.k.map(([t, n, off, open]) => { const p = got[n], o = off || [0, 0, 0], g = open === undefined ? 1 : open; return [t, { ...p, W: V.add(p.W, o), A: p.A.map(a => [a[0] * (g < 1 ? .55 + .45 * g : 1), a[1] * g, a[2] * g]), tip: g < 1 ? [p.tip[0] - .35 * (1 - g), p.tip[1], p.tip[2] * (.4 + .6 * g)] : p.tip }]; });
+  m.keys = m.k.map(([t, n, off, open]) => { const p = got[n], o = off || [0, 0, 0], g = open === undefined ? 1 : open; return [t, { ...p, W: V.add(p.W, o), A: p.A.map(a => [a[0] * (g < 1 ? .55 + .45 * g : 1), a[1] * g, a[2] * g]), th: [Math.min(LIM.th[0][1], p.th[0] + 22 * (1 - g)), p.th[1], p.th[2], p.th[3] * g, p.th[4] * g] }]; });
   m.R = R; return m;
 }
 
@@ -94,16 +140,16 @@ function createHand(kit) {
     prepare(m, V); for (const k in cache) cache[k].visible = false; shape(m).visible = true; wall.visible = !m.noWall;
     const J = m.R.pose(m, t), dors = V.mul(J.F.N, -1);
     place(palm, J.W, J.F.U, dors); place(wrist, V.mad(J.W, J.F.U, .05), J.arm, dors);
-    mound.position.copy(v3(V.lerp(J.th[0], J.th[1], .32))); mound.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), v3(V.norm(V.sub(J.th[1], J.th[0]))));
+    mound.position.copy(v3(V.lerp(J.th.P[0], J.th.P[1], .32))); mound.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), v3(J.th.D[0]));
     J.fing.forEach((f, i) => { const back = j => V.norm(V.sub(V.mul(J.F.N, -1), V.mul(f.D[j], -V.dot(J.F.N, f.D[j])))), b0 = V.cross(V.cross(J.F.N, J.F.U), [0, 0, 0]); for (let j = 0; j < 3; j++) place(F[i].s[j], f.P[j], f.D[j], J.F.X); kn[i].position.copy(v3(f.P[0])); const up = V.norm(V.cross(f.D[2], J.F.X)), n = V.mad(V.mad(f.P[2], f.D[2], F[i].l[2] * .66), up, -F[i].r[2] * .86); place(F[i].nail, n, f.D[2], up); place(bands[i], V.mad(f.P[0], f.D[0], F[i].l[0] * .42), f.D[0], J.F.X); bands[i].visible = !!(opt.mark && m.load); });
-    const [A, B, C] = J.th, k = window.Climb3D.rig.ik(B, C, TH.l[1], TH.l[2], J.pw), d2 = V.norm(V.sub(k.end, k.mid)); place(th[0], A, V.sub(B, A), J.F.X); place(th[1], B, V.sub(k.mid, B), J.F.X); place(th[2], k.mid, d2, J.pw); const pn = V.norm(V.sub(J.pw, V.mul(d2, V.dot(J.pw, d2)))); place(tn, V.mad(V.mad(k.mid, d2, TH.l[2] * .62), pn, TH.r[2] * .82), d2, pn);
+    const H = J.th, back = V.mul(H.face, -1); for (let j = 0; j < 3; j++) place(th[j], H.P[j], H.D[j], back); place(tn, V.mad(V.mad(H.P[2], H.D[2], TH.l[2] * .62), back, TH.r[2] * .82), H.D[2], back);
     let L = null; if (m.load) { const a = m.load; L = window.Climb3D.rig.track(a, t); band.color.copy(L < .7 ? green.clone().lerp(amber, Math.max(0, (L - .5) / .2)) : amber.clone().lerp(red, Math.min(1, (L - .7) / .3))); }
     const pip = Math.round(J.A[1][1]), on = opt.mark ? (m.arrows || []).filter(x => t >= x[0] && t <= x[1]) : [];
-    ars.forEach((a, i) => { const x = on[i]; a.visible = !!x; if (x) a.set(Array.isArray(x[2]) ? x[2] : x[2] === 'th' ? k.end : x[2] === 'palm' ? V.mad(J.W, J.F.U, .4) : J.fing[+x[2][1]].pad, x[3], x[5] || 0x1f7fe8, x[4] || .42, 1.5); });
+    ars.forEach((a, i) => { const x = on[i]; a.visible = !!x; if (x) a.set(Array.isArray(x[2]) ? x[2] : x[2] === 'th' ? H.pad : x[2] === 'palm' ? V.mad(J.W, J.F.U, .4) : J.fing[+x[2][1]].pad, x[3], x[5] || 0x1f7fe8, x[4] || .42, 1.5); });
     marks.forEach(o => { o.visible = false; });
     J.gauge = { txt: m.txt ? m.txt(pip, L, t) : '' }; return J;
   } };
 }
-const out = { createHand, prepare, makeRig, sdf, FN, TH, K };
+const out = { createHand, prepare, makeRig, sdf, FN, TH, K, LIM };
 if (typeof module !== 'undefined' && typeof window === 'undefined') module.exports = out; else Object.assign(window.Climb3D = window.Climb3D || {}, { createHand, handKit: out });
 })();
